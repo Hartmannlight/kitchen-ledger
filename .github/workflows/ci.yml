@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-container-gate:
+    name: quality-and-container-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      POSTGRES_PASSWORD: ci-only-placeholder
+      SESSION_SECRET: ci-only-session-secret-at-least-32-characters
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.10.9"
+          enable-cache: true
+      - name: Verify lockfile and install development dependencies
+        run: uv sync --locked --all-extras
+      - name: Lint
+        run: uv run ruff check app tests
+      - name: Test with branch coverage
+        run: uv run pytest --cov-report=term-missing --cov-report=xml:coverage.xml
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build test image
+        run: docker build --target test --tag kitchen-ledger:test .
+      - name: Run tests in the image
+        run: docker run --rm kitchen-ledger:test
+      - name: Build release candidate
+        run: >-
+          docker build --target final --tag kitchen-ledger:candidate
+          --build-arg VCS_REF=${GITHUB_SHA}
+          --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) .
+      - name: Smoke-test release candidate
+        run: |
+          docker run -d --name kitchen-ledger-smoke -p 18000:8000 \
+            -e DATABASE_URL=sqlite:////app/data/smoke.db \
+            -e SESSION_SECRET=ci-only-session-secret-at-least-32-characters \
+            kitchen-ledger:candidate
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs kitchen-ledger-smoke >candidate.log 2>&1 || true
+          docker rm --force kitchen-ledger-smoke
+          test "${ready}" -eq 1
+      - name: Block fixable High and Critical repository findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Report unfixed High and Critical repository findings
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "0"
+      - name: Upload diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-diagnostics
+          path: |
+            coverage.xml
+            candidate.log
+          if-no-files-found: ignore
+          retention-days: 14

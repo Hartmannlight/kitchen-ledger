@@ -1,0 +1,77 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://kitchen:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/kitchen
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      SITE_NAME: ${SITE_NAME:-Kueche}
+      SITE_SLUG: ${SITE_SLUG:-main}
+      KIOSK_TOKEN: ${KIOSK_TOKEN:-}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      AUTH_MODE: ${AUTH_MODE:-demo}
+      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-}
+      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-}
+      AUTHENTIK_CLIENT_SECRET: ${AUTHENTIK_CLIENT_SECRET:-}
+      AUTHENTIK_ADMIN_GROUP: ${AUTHENTIK_ADMIN_GROUP:-Kitchen Ledger Admins}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.6-luna}
+      OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-medium}
+      TANDOOR_URL: ${TANDOOR_URL:-}
+      TANDOOR_TOKEN: ${TANDOOR_TOKEN:-}
+      MQTT_URL: ${MQTT_URL:-mqtt://mqtt:1883}
+      MQTT_TOPIC: ${MQTT_TOPIC:-kitchen/scales/main/state}
+      SPARKY_URL: ${SPARKY_URL:-}
+      OPENFOODFACTS_URL: ${OPENFOODFACTS_URL:-https://world.openfoodfacts.org}
+      OPENFOODFACTS_USER_AGENT: ${OPENFOODFACTS_USER_AGENT:-KitchenLedger/0.2 self-hosted}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    networks: [frontend, backend]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kitchen
+      POSTGRES_USER: kitchen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kitchen -d kitchen"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqtt_data:/mosquitto/data
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    networks: [backend]
+
+volumes:
+  app_data:
+  postgres_data:
+  mqtt_data:
+networks:
+  frontend:
+  backend:
+    internal: true

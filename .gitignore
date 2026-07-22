@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+candidate.log
+sbom.cdx.json
+htmlcov/
+mutants/
+data/

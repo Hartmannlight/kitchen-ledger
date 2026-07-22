@@ -1,0 +1,76 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests"],
+  "timezone": "Europe/Berlin",
+  "dependencyDashboard": true,
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 1,
+  "platformAutomerge": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security", "dependencies"],
+    "automerge": true,
+    "automergeType": "pr"
+  },
+  "packageRules": [
+    {
+      "description": "Automerge tested Python patch updates after a safety delay",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "14 days",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Automerge stable Python minor updates after a safety delay",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^0\\./",
+      "minimumReleaseAge": "14 days",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Automerge tested development-tool patch and minor updates",
+      "matchManagers": ["pep621"],
+      "matchDepTypes": ["project.optional-dependencies.dev"],
+      "matchUpdateTypes": ["patch", "minor"],
+      "minimumReleaseAge": "7 days",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Keep uv lock maintenance isolated",
+      "matchManagers": ["uv"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "groupName": "uv lock-file maintenance",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Automerge tested Docker digest updates",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Automerge pinned GitHub Action updates",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Never automerge pre-1.0, prerelease, or major updates",
+      "matchCurrentVersion": "/^(0\\.|.*-.+)$/",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge major dependency changes",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    }
+  ]
+}

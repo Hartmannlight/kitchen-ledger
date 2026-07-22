@@ -1,0 +1,164 @@
+name: Container Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  schedule:
+    - cron: "23 03 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  attestations: write
+  id-token: write
+
+concurrency:
+  group: container-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-scan-publish:
+    name: validate-scan-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out protected source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.10.9"
+          enable-cache: true
+      - name: Run locked quality gates
+        run: |
+          uv sync --locked --all-extras
+          uv run ruff check app tests
+          uv run pytest
+      - name: Prepare immutable image reference
+        id: image
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          immutable_tag="sha-${GITHUB_SHA:0:12}-r${GITHUB_RUN_NUMBER}"
+          echo "name=${image}" >>"${GITHUB_OUTPUT}"
+          echo "tag=${immutable_tag}" >>"${GITHUB_OUTPUT}"
+          echo "ref=${image}:${immutable_tag}" >>"${GITHUB_OUTPUT}"
+      - name: Build candidate from pinned inputs
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: >-
+          docker build --pull --target final --tag "${IMAGE_REF}"
+          --build-arg VCS_REF=${GITHUB_SHA}
+          --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) .
+      - name: Smoke-test exact candidate
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          docker run -d --name kitchen-ledger-release-smoke -p 18000:8000 \
+            -e DATABASE_URL=sqlite:////app/data/smoke.db \
+            -e SESSION_SECRET=ci-only-session-secret-at-least-32-characters \
+            "${IMAGE_REF}"
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs kitchen-ledger-release-smoke >candidate.log 2>&1 || true
+          docker rm --force kitchen-ledger-release-smoke
+          test "${ready}" -eq 1
+      - name: Block fixable High and Critical candidate findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.ref }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Report unfixed High and Critical candidate findings
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.ref }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "0"
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.ref }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: "0"
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish immutable image first
+        id: publish
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          docker push "${IMAGE_REF}"
+          digest=$(docker buildx imagetools inspect "${IMAGE_REF}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          test -n "${digest}"
+          echo "digest=${digest}" >>"${GITHUB_OUTPUT}"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+      - name: Attest SBOM
+        uses: actions/attest-sbom@4651f806c01d8637787e274ac3bdf724ef169f34 # v3
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+      - name: Publish validated aliases
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            [[ "${REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            docker tag "${IMAGE_REF}" "${IMAGE_NAME}:${REF_NAME}"
+            docker push "${IMAGE_NAME}:${REF_NAME}"
+          fi
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]] || [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+            docker tag "${IMAGE_REF}" "${IMAGE_NAME}:latest"
+            docker push "${IMAGE_NAME}:latest"
+          fi
+      - name: Write release summary
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          {
+            echo "## Published container"
+            echo "- Source commit: \`${GITHUB_SHA}\`"
+            echo "- Immutable image: \`${IMAGE_REF}\`"
+            echo "- Digest: \`${IMAGE_DIGEST}\`"
+            echo "- Scan: passed"
+            echo "- SBOM and provenance: attested"
+            echo "- Deployment: not performed"
+          } >>"${GITHUB_STEP_SUMMARY}"
+      - name: Upload release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-evidence-${{ github.run_number }}
+          path: |
+            candidate.log
+            sbom.cdx.json
+          if-no-files-found: ignore
+          retention-days: 30
