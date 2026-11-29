@@ -4,14 +4,14 @@ version = "0.1.0"
 description = "Touch-first cooking, inventory, cost and nutrition tracker"
 requires-python = ">=3.12"
 dependencies = [
-  "authlib>=1.6.0,<2",
-  "cryptography>=48.0.1,<49",
+  "authlib>=1.9.1,<2",
+  "cryptography>=50.0.0,<51",
   "fastapi>=0.116.0,<1",
   "httpx>=0.28.0,<1",
   "itsdangerous>=2.2.0,<3",
   "openai>=1.99.0,<3",
   "paho-mqtt>=2.1.0,<3",
-  "pillow>=11.0.0,<13",
+  "pillow>=13.0.0,<14",
   "psycopg[binary]>=3.2.0,<4",
   "pydantic-settings>=2.10.0,<3",
   "python-multipart>=0.0.20,<1",
