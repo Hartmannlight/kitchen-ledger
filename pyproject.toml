@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Touch-first cooking, inventory, cost and nutrition tracker"
 requires-python = ">=3.12"
 dependencies = [
-  "authlib>=1.9.0,<2",
+  "authlib>=1.9.1,<2",
   "cryptography>=50.0.0,<51",
   "fastapi>=0.116.0,<1",
   "httpx>=0.28.0,<1",
